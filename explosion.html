@@ -1,0 +1,274 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Galaxy Particle Hand Controller</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
+        #info {
+            position: absolute; top: 10px; left: 10px; color: white;
+            pointer-events: none; text-shadow: 1px 1px 2px black;
+            z-index: 10;
+            background: rgba(0,0,0,0.5);
+            padding: 10px;
+            border-radius: 8px;
+        }
+        canvas { display: block; }
+        #video-container { position: absolute; bottom: 50px; right: 10px; width: 150px; border: 2px solid #444; z-index: 10; }
+        video { width: 100%; transform: scaleX(-1); }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: cyan; font-size: 24px; font-weight: bold; pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="info">
+        <h3>✨ Galaxy Hand Controller (16k)</h3>
+        <p>👆 Pinch Index+Thumb: <b>Expand</b></p>
+        <p>👌 Pinch Middle+Thumb: <b>Change Shape</b></p>
+        <p>👋 Move Hand: <b>Rotate</b></p>
+    </div>
+
+    <div id="loading">Loading AI Models... Please Wait</div>
+
+    <div id="video-container">
+        <video id="input_video" playsinline></video>
+    </div>
+
+    <!-- Three.js (Old School Loading - easier for local files) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- MediaPipe -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        // Check if Three.js loaded
+        if (typeof THREE === 'undefined') {
+            alert("Error: Three.js failed to load. Check your internet connection.");
+        }
+
+        // --- Configuration ---
+        const PARTICLE_COUNT = 16000;
+        let currentShapeIndex = 0;
+        let scaleFactor = 1;
+        let targetRotation = { x: 0, y: 0 };
+
+        // --- Three.js Setup ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        camera.position.z = 8;
+
+        // Particle Geometry
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(PARTICLE_COUNT * 3);
+        const colors = new Float32Array(PARTICLE_COUNT * 3);
+        const targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            positions[i * 3] = (Math.random() - 0.5) * 10;
+            positions[i * 3 + 1] = (Math.random() - 0.5) * 10;
+            positions[i * 3 + 2] = (Math.random() - 0.5) * 10;
+            
+            const color = new THREE.Color();
+            color.setHSL(Math.random(), 0.7, 0.5);
+            colors[i * 3] = color.r;
+            colors[i * 3 + 1] = color.g;
+            colors[i * 3 + 2] = color.b;
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        const material = new THREE.PointsMaterial({
+            size: 0.03,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending
+        });
+
+        const particleSystem = new THREE.Points(geometry, material);
+        scene.add(particleSystem);
+
+        // --- Shape Math Functions ---
+        function setShape(type) {
+            const pos = targetPositions;
+            const colorAttr = geometry.attributes.color;
+            const tempColor = new THREE.Color();
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const i3 = i * 3;
+                let x, y, z;
+
+                if (type === 0) { // Saturn
+                    const phi = Math.acos(-1 + (2 * i) / PARTICLE_COUNT);
+                    const theta = Math.sqrt(PARTICLE_COUNT * Math.PI) * phi;
+                    x = Math.cos(theta) * Math.sin(phi);
+                    y = Math.sin(theta) * Math.sin(phi);
+                    z = Math.cos(phi);
+                    tempColor.setHSL(0.1 + Math.random() * 0.1, 1, 0.5);
+
+                    if (i > PARTICLE_COUNT * 0.7) {
+                        const r = 1.5 + Math.random() * 0.8;
+                        const ang = Math.random() * Math.PI * 2;
+                        x = Math.cos(ang) * r;
+                        z = Math.sin(ang) * r;
+                        y = (Math.random() - 0.5) * 0.1;
+                        tempColor.setHSL(0.6, 0.8, 0.7);
+                    }
+                } else if (type === 1) { // Heart
+                    const t = Math.random() * Math.PI * 2;
+                    const rScale = 0.15 + (Math.random() * 0.02);
+                    x = rScale * (16 * Math.pow(Math.sin(t), 3));
+                    y = rScale * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+                    z = (Math.random() - 0.5) * 1.5;
+                    tempColor.setHSL(0.95, 1, 0.5);
+                } else if (type === 2) { // Flower
+                    const t = (i / PARTICLE_COUNT) * Math.PI * 20;
+                    const r = 2 * Math.cos(4 * t) + (Math.random() * 0.2);
+                    x = r * Math.cos(t);
+                    y = r * Math.sin(t);
+                    z = (Math.random() - 0.5) * 0.5;
+                    tempColor.setHSL(Math.abs(Math.sin(t)), 1, 0.6);
+                } else if (type === 3) { // Fireworks
+                    const r = Math.pow(Math.random(), 0.5) * 3;
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.random() * Math.PI;
+                    x = r * Math.sin(phi) * Math.cos(theta);
+                    y = r * Math.sin(phi) * Math.sin(theta);
+                    z = r * Math.cos(phi);
+                    tempColor.setHSL(Math.random(), 1, 0.5);
+                } else { // Galaxy
+                    const branches = 3;
+                    const spinFactor = 2;
+                    const branchAngle = (i % branches) * ((Math.PI * 2) / branches);
+                    const radius = Math.random() * 4;
+                    const spin = radius * spinFactor;
+                    const angle = branchAngle + spin;
+                    
+                    const randomX = (Math.random() - 0.5) * (0.3 + radius * 0.1);
+                    const randomY = (Math.random() - 0.5) * (0.3 + radius * 0.1);
+                    const randomZ = (Math.random() - 0.5) * (2 / (radius + 0.5));
+
+                    x = Math.cos(angle) * radius + randomX;
+                    y = Math.sin(angle) * radius + randomY;
+                    z = randomZ;
+
+                    const dist = Math.sqrt(x*x + y*y);
+                    if(dist < 0.5) tempColor.setHSL(0.15, 1, 0.8);
+                    else tempColor.setHSL(0.6 + (dist * 0.05), 0.8, 0.5);
+                }
+
+                pos[i3] = x;
+                pos[i3 + 1] = y;
+                pos[i3 + 2] = z;
+
+                colorAttr.array[i * 3] = tempColor.r;
+                colorAttr.array[i * 3 + 1] = tempColor.g;
+                colorAttr.array[i * 3 + 2] = tempColor.b;
+            }
+            colorAttr.needsUpdate = true;
+        }
+
+        setShape(0);
+
+        // --- Hand Tracking & Camera ---
+        const videoElement = document.getElementById('input_video');
+        const loadingText = document.getElementById('loading');
+        let lastSwitchTime = 0;
+
+        function onResults(results) {
+            loadingText.style.display = 'none'; // Hide loading text when hands are detected or frame processed
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                const thumb = hand[4];
+                const index = hand[8];
+                const middle = hand[12];
+
+                // Expansion
+                const dist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+                scaleFactor = THREE.MathUtils.lerp(scaleFactor, dist * 8, 0.1);
+
+                // Rotation
+                targetRotation.y = (index.x - 0.5) * 5;
+                targetRotation.x = (index.y - 0.5) * 5;
+
+                // Switch
+                const pinchSwitch = Math.hypot(thumb.x - middle.x, thumb.y - middle.y);
+                if (pinchSwitch < 0.05 && Date.now() - lastSwitchTime > 1000) {
+                    currentShapeIndex = (currentShapeIndex + 1) % 5;
+                    setShape(currentShapeIndex);
+                    lastSwitchTime = Date.now();
+                }
+            }
+        }
+
+        try {
+            const hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+            hands.onResults(onResults);
+
+            const cameraFeed = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({ image: videoElement }); },
+                width: 480, height: 270
+            });
+            
+            cameraFeed.start()
+                .then(() => console.log("Camera started"))
+                .catch(err => {
+                    console.error(err);
+                    alert("Camera start failed. Please allow camera permissions and use HTTPS/Localhost.");
+                });
+
+        } catch (e) {
+            alert("Error initializing AI. Check console for details.");
+            console.error(e);
+        }
+
+        // --- Animation ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const positions = geometry.attributes.position.array;
+            for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
+                positions[i] += (targetPositions[i] - positions[i]) * 0.08;
+            }
+            geometry.attributes.position.needsUpdate = true;
+
+            particleSystem.scale.setScalar(scaleFactor + 0.2);
+            particleSystem.rotation.y += (targetRotation.y - particleSystem.rotation.y) * 0.05;
+            particleSystem.rotation.x += (targetRotation.x - particleSystem.rotation.x) * 0.05;
+            particleSystem.rotation.z += 0.001;
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
